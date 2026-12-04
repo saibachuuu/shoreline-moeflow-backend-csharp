@@ -20,7 +20,10 @@ public static class ArchiveImportRegistration
         services.TryAddScoped<ArchiveImportTaskStore>();
         services.TryAddScoped<ArchiveImportClaimStore>();
         services.TryAddScoped<ArchiveImportService>();
-        services.TryAddSingleton<IJobHandler, ArchiveImportJobHandler>();
+        // Must be additive: TryAddSingleton<IJobHandler, …> inspects the service type
+        // only, so an earlier IJobHandler registration (ProjectImport/Proofread) would
+        // silently swallow this handler and the archive_import job would never be claimed.
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IJobHandler, ArchiveImportJobHandler>());
         AddFileServicesIfPresent(services);
         return services;
     }
