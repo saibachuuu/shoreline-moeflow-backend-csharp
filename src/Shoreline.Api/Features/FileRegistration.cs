@@ -12,6 +12,7 @@ public static class FileRegistration
         services.TryAddScoped<LabelRequestContext>();
         services.AddSingleton<FileMutationGate>();
         services.AddScoped<FileService>();
+        services.AddHostedService<FileReplaceStagingCleanupWorker>();
         return services;
     }
 

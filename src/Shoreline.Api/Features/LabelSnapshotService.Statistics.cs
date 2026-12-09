@@ -34,7 +34,7 @@ public sealed partial class LabelSnapshotService
     /// banker's rounding on integers, so large files do not lose precision
     /// through a double.
     /// </summary>
-    private async Task RebuildProjectStatisticsAsync(ObjectId projectId, CancellationToken ct)
+    internal async Task RebuildProjectStatisticsAsync(ObjectId projectId, CancellationToken ct)
     {
         var project = await Projects.Find(new BsonDocument("_id", projectId)).FirstOrDefaultAsync(ct)
                       ?? throw ProjectNotExist();

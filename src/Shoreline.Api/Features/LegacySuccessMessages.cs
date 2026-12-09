@@ -37,6 +37,9 @@ public static class LegacySuccessMessages
             "校对稿已成功发送至翻译邮箱" => "The proofread draft has been sent to the translators' mailboxes",
             "已开始自动标记" => "Auto-tagging started.",
             "归档导入任务已加入队列" => "Queued",
+            "文件替换已应用" => "File replacement applied.",
+            "没有需要应用的更改" => "No changes to apply.",
+            "已清理暂存文件" => "Staged files cleared.",
             // msgstr is empty in the legacy catalogue, so gettext falls back
             // to the Chinese source string.
             _ => LegacyMessages.Translate(chineseText, false)

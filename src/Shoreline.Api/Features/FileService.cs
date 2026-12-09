@@ -82,10 +82,12 @@ public sealed partial class FileService
     private readonly LabelRequestContext _labelContext;
     private readonly IThumbnailScheduler? _thumbnails;
     private readonly ThumbnailStatusReconciler? _reconciler;
+    private readonly LabelSnapshotService? _labelSnapshots;
     private readonly ILogger<FileService>? _logger;
 
     private readonly IMongoCollection<BsonDocument> _files;
     private readonly IMongoCollection<BsonDocument> _caches;
+    private readonly IMongoCollection<BsonDocument> _replaceStaging;
     private readonly IMongoCollection<BsonDocument> _projectDocuments;
     private readonly IMongoCollection<BsonDocument> _targetDocuments;
     private readonly IMongoCollection<BsonDocument> _projectSetDocuments;
@@ -109,7 +111,8 @@ public sealed partial class FileService
         ProjectStorageRouter? router = null,
         IThumbnailScheduler? thumbnails = null,
         IHttpContextAccessor? http = null,
-        ThumbnailStatusReconciler? reconciler = null)
+        ThumbnailStatusReconciler? reconciler = null,
+        LabelSnapshotService? labelSnapshots = null)
     {
         _store = store;
         _projects = projects;
@@ -123,9 +126,11 @@ public sealed partial class FileService
         _labelContext = labelContext ?? new LabelRequestContext();
         _thumbnails = thumbnails;
         _reconciler = reconciler;
+        _labelSnapshots = labelSnapshots;
         _logger = logger;
         _files = store.Collection("file");
         _caches = store.Collection("file_target_cache");
+        _replaceStaging = store.Collection("file_replace_staging");
         _projectDocuments = store.Collection("project");
         _targetDocuments = store.Collection("target");
         _projectSetDocuments = store.Collection("project_set");
@@ -231,6 +236,18 @@ public sealed partial class FileService
             cancellationToken: ct);
 
         await EnsureCacheIndexAsync(ct);
+
+        await _replaceStaging.Indexes.CreateOneAsync(
+            new CreateIndexModel<BsonDocument>(
+                Builders<BsonDocument>.IndexKeys.Ascending("exp"),
+                new CreateIndexOptions { Name = "file_replace_staging_exp_v1" }),
+            cancellationToken: ct);
+
+        await _replaceStaging.Indexes.CreateOneAsync(
+            new CreateIndexModel<BsonDocument>(
+                Builders<BsonDocument>.IndexKeys.Ascending("p").Ascending("u").Ascending("b"),
+                new CreateIndexOptions { Name = "file_replace_staging_project_user_batch_v1" }),
+            cancellationToken: ct);
     }
 
     private async Task EnsureCacheIndexAsync(CancellationToken ct)

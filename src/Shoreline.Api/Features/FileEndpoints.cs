@@ -17,6 +17,9 @@ public static class FileEndpoints
         app.MapDelete("/v1/files/{fileId}", DeleteFile);
         app.MapGet("/v1/projects/{projectId}/files/order", GetOrder);
         app.MapPut("/v1/projects/{projectId}/files/order", SaveOrder);
+        app.MapPost("/v1/projects/{projectId}/files/replace-staging", StageReplaceFile);
+        app.MapDelete("/v1/projects/{projectId}/files/replace-staging/{batchId}", DeleteStagedReplaceBatch);
+        app.MapPost("/v1/projects/{projectId}/files/replace-commit", CommitReplaceFiles);
         app.MapGet("/v1/admin/files", AdminListFiles);
     }
 
@@ -259,6 +262,126 @@ public static class FileEndpoints
                     && resetElement.ValueKind == JsonValueKind.True;
         await files.SaveOrderAsync(actor, project, ids, version, reset, ct);
         return Results.Json(new { message = LegacySuccessMessages.Get(context, "文件顺序已保存") });
+    }
+
+    private static async Task<IResult> StageReplaceFile(
+        HttpContext context,
+        string projectId,
+        CurrentUser current,
+        ProjectService projects,
+        FileService files,
+        CancellationToken ct)
+    {
+        var actor = await current.RequireAsync(context, ct);
+        var project = await projects.GetProjectAsync(projectId, ct);
+
+        FormOptions options = new() { MultipartBodyLengthLimit = 1024L * 1024 * 1024 };
+        var sizeFeature = context.Features.Get<IHttpMaxRequestBodySizeFeature>();
+        if (sizeFeature is { IsReadOnly: false })
+        {
+            sizeFeature.MaxRequestBodySize = 1024L * 1024 * 1024;
+        }
+
+        IFormCollection form;
+        try
+        {
+            form = await context.Request.ReadFormAsync(options, ct);
+        }
+        catch (InvalidDataException)
+        {
+            throw new ApiError("RequestEntityTooLarge", 2, "上传文件超过大小限制", 413);
+        }
+
+        var upload = form.Files["file"];
+        if (upload is null || string.IsNullOrEmpty(upload.FileName))
+        {
+            throw new ApiError("UploadFileNotFoundError", 109, "上传未包含文件");
+        }
+
+        var batchId = form["batch_id"].ToString();
+        var staged = await files.StageReplaceAsync(
+            actor,
+            project,
+            upload.FileName,
+            upload,
+            string.IsNullOrWhiteSpace(batchId) ? null : batchId,
+            ct);
+        return Results.Json(staged);
+    }
+
+    private static async Task<IResult> DeleteStagedReplaceBatch(
+        HttpContext context,
+        string projectId,
+        string batchId,
+        CurrentUser current,
+        ProjectService projects,
+        FileService files,
+        CancellationToken ct)
+    {
+        var actor = await current.RequireAsync(context, ct);
+        var project = await projects.GetProjectAsync(projectId, ct);
+        await files.DeleteStagedBatchAsync(actor, project, batchId, ct);
+        return Results.Json(new { message = LegacySuccessMessages.Get(context, "已清理暂存文件") });
+    }
+
+    private static async Task<IResult> CommitReplaceFiles(
+        HttpContext context,
+        string projectId,
+        CurrentUser current,
+        ProjectService projects,
+        FileService files,
+        CancellationToken ct)
+    {
+        var actor = await current.RequireAsync(context, ct);
+        var project = await projects.GetProjectAsync(projectId, ct);
+        var data = await ReadJsonAsync(context, ct);
+
+        var version = JsonText(data, "version");
+        if (string.IsNullOrEmpty(version))
+        {
+            throw ApiError.Invalid("version 参数缺失");
+        }
+
+        if (!data.TryGetProperty("slots", out var slotsElement)
+            || slotsElement.ValueKind != JsonValueKind.Array)
+        {
+            throw ApiError.Invalid("slots 参数缺失");
+        }
+
+        var slots = new List<FileReplaceSlotInput>();
+        foreach (var item in slotsElement.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                throw ApiError.Invalid("slots 元素格式错误");
+            }
+
+            var op = JsonText(item, "op") ?? "";
+            slots.Add(new FileReplaceSlotInput(
+                op,
+                JsonText(item, "file_id"),
+                JsonText(item, "staged_id"),
+                JsonText(item, "target_name")));
+        }
+
+        var result = await files.CommitReplaceAsync(
+            actor,
+            project,
+            new FileReplaceCommitRequest(version, slots),
+            ct);
+
+        var msg = result.SnapshotId is null
+            ? LegacySuccessMessages.Get(context, "没有需要应用的更改")
+            : LegacySuccessMessages.Get(context, "文件替换已应用");
+        return Results.Json(new
+        {
+            message = msg,
+            snapshot_id = result.SnapshotId,
+            kept = result.Kept,
+            replaced = result.Replaced,
+            added = result.Added,
+            deleted = result.Deleted,
+        });
     }
 
     private static async Task<IResult> AdminListFiles(
