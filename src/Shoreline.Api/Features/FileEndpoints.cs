@@ -17,6 +17,8 @@ public static class FileEndpoints
         app.MapDelete("/v1/files/{fileId}", DeleteFile);
         app.MapGet("/v1/projects/{projectId}/files/order", GetOrder);
         app.MapPut("/v1/projects/{projectId}/files/order", SaveOrder);
+        app.MapGet("/v1/projects/{projectId}/files/batch-rename", GetBatchRename);
+        app.MapPost("/v1/projects/{projectId}/files/batch-rename", BatchRenameFiles);
         app.MapPost("/v1/projects/{projectId}/files/replace-staging", StageReplaceFile);
         app.MapDelete("/v1/projects/{projectId}/files/replace-staging/{batchId}", DeleteStagedReplaceBatch);
         app.MapPost("/v1/projects/{projectId}/files/replace-commit", CommitReplaceFiles);
@@ -262,6 +264,72 @@ public static class FileEndpoints
                     && resetElement.ValueKind == JsonValueKind.True;
         await files.SaveOrderAsync(actor, project, ids, version, reset, ct);
         return Results.Json(new { message = LegacySuccessMessages.Get(context, "文件顺序已保存") });
+    }
+
+    private static async Task<IResult> GetBatchRename(
+        HttpContext context,
+        string projectId,
+        CurrentUser current,
+        ProjectService projects,
+        FileService files,
+        CancellationToken ct)
+    {
+        var actor = await current.RequireAsync(context, ct);
+        var project = await projects.GetProjectAsync(projectId, ct);
+        var view = await files.GetBatchRenameAsync(actor, project, ct);
+        return Results.Json(new
+        {
+            files = view.Files,
+            version = view.Version,
+        });
+    }
+
+    private static async Task<IResult> BatchRenameFiles(
+        HttpContext context,
+        string projectId,
+        CurrentUser current,
+        ProjectService projects,
+        FileService files,
+        CancellationToken ct)
+    {
+        var actor = await current.RequireAsync(context, ct);
+        var project = await projects.GetProjectAsync(projectId, ct);
+        var data = await ReadJsonAsync(context, ct);
+
+        var version = JsonText(data, "version");
+        if (string.IsNullOrEmpty(version))
+        {
+            throw ApiError.Invalid("version 参数缺失");
+        }
+
+        if (!data.TryGetProperty("items", out var itemsElement)
+            || itemsElement.ValueKind != JsonValueKind.Array)
+        {
+            throw ApiError.Invalid("items 参数缺失");
+        }
+
+        var items = new List<BatchRenameItemInput>();
+        foreach (var item in itemsElement.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                throw ApiError.Invalid("items 元素格式错误");
+            }
+
+            items.Add(new BatchRenameItemInput(
+                JsonText(item, "file_id") ?? "",
+                JsonText(item, "name") ?? ""));
+        }
+
+        var result = await files.BatchRenameAsync(actor, project, version, items, ct);
+        var msg = result.Renamed == 0
+            ? LegacySuccessMessages.Get(context, "没有需要应用的更改")
+            : LegacySuccessMessages.Get(context, "批量重命名完成");
+        return Results.Json(new
+        {
+            message = msg,
+            renamed = result.Renamed,
+        });
     }
 
     private static async Task<IResult> StageReplaceFile(
