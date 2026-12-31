@@ -153,3 +153,13 @@ indexes which documents are authoritative.
 - `dotnet test --filter` for iteration, `tools/Run-FullSuite.ps1` before claiming
   a green baseline.
 - Never point tests at a real deployment database, and never commit credentials.
+
+## Changelog
+
+### v1.2.8
+
+- **Batch File Rename API**: Added `GET /v1/projects/{projectId}/files/batch-rename` and `POST /v1/projects/{projectId}/files/batch-rename` with `project:RENAME_FILE` authorization, optimistic snapshot `version` check, file-type suffix validation, case-insensitive final-state duplicate detection (supporting filename swaps and shifts), and nested folder prefix updates.
+- **Batch File Replace**: Added staging upload (`POST /v1/projects/{projectId}/files/replace-staging`), staging batch cleanup (`DELETE .../replace-staging/{batchId}`), atomic commit (`POST .../replace-commit`) with automatic label snapshot backup, and background expired-staging cleanup worker.
+- **Storage Pool Concurrency & Manual Scan**: Capped storage-pool transfer execution concurrency at 4 across both on-demand dispatch and background worker ticks; `POST /v1/admin/storage-pool/scan` now defaults to `force=true` so admins can manually run a patrol scan even when daily auto-scan is disabled.
+- **Project Cover Thumbnails**: Added batch-aggregated `cover_url` lookup (`ProjectCoverUrlsAsync`) for team project lists, user project lists, and project detail views without N+1 queries.
+- **Project Settings `edit_time` Control**: Updating project settings via `PUT /v1/projects/{projectId}` no longer refreshes `m_e` (`edit_time`); added `POST /v1/projects/{projectId}/refresh-edit-time` for explicit pin-to-top refreshes.

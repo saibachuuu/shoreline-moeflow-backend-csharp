@@ -200,7 +200,8 @@ public sealed class AdditionalListTests(LocalServices services)
         Assert.Equal(new[]
         {
             "group_type", "id", "name", "status", "effective_permissions", "source_count", "target_count",
-            "translated_source_count", "checked_source_count", "file_size", "team", "project_set", "member_summary"
+            "translated_source_count", "checked_source_count", "file_size", "team", "project_set", "member_summary",
+            "cover_url"
         }.Order(StringComparer.Ordinal), card.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.Equal("project", card.GetProperty("group_type").GetString());
         Assert.Equal(project["_id"].ToString(), card.GetProperty("id").GetString());
