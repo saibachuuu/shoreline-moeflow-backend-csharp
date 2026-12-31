@@ -308,14 +308,11 @@ public sealed class StoragePoolProjectService
                     }
 
                     var projTotal = projOrigin + projCover + projResample + projOutput;
-                    if (projTotal == 0)
+                    var fallbackFs = StoragePoolBson.Long(project, "fs") * 1024;
+                    if (fallbackFs > projTotal)
                     {
-                        var fallbackFs = StoragePoolBson.Long(project, "fs") * 1024;
-                        if (fallbackFs > 0)
-                        {
-                            projOrigin = fallbackFs;
-                            projTotal = fallbackFs;
-                        }
+                        projOrigin += fallbackFs - projTotal;
+                        projTotal = fallbackFs;
                     }
 
                     if (unaccounted) unaccountedProjects++;

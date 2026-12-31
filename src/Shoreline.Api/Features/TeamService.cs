@@ -286,10 +286,12 @@ public sealed class TeamService(MongoStore store, TeamMemberService members, Ide
         view["archive_api_keys"] = ArchiveKeyList.View(team.GetValue("aak", new BsonArray()).AsBsonArray, secrets); view["archive_api_url"] = team.Text("aau");
         view["project_name_blocklist"] = team.GetValue(NameBlocklist.Field, new BsonArray()).AsBsonArray.Select(entry => entry.IsString ? entry.AsString : string.Empty).ToArray();
         var defaultSource = team.Text("dsl");
-        view["default_source_language"] = defaultSource.Length > 0 ? defaultSource : null;
-        view["default_target_languages"] = team.GetValue("dtl", BsonNull.Value) is BsonArray dtlArray
-            ? dtlArray.Where(v => v.IsString && v.AsString.Length > 0).Select(v => v.AsString).ToArray()
-            : Array.Empty<string>();
+        if (defaultSource.Length > 0) view["default_source_language"] = defaultSource;
+        if (team.GetValue("dtl", BsonNull.Value) is BsonArray dtlArray && dtlArray.Count > 0)
+        {
+            var targets = dtlArray.Where(v => v.IsString && v.AsString.Length > 0).Select(v => v.AsString).ToArray();
+            if (targets.Length > 0) view["default_target_languages"] = targets;
+        }
         return view;
     }
 
