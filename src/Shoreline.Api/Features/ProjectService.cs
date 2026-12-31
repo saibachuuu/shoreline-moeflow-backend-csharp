@@ -480,9 +480,20 @@ public sealed class ProjectService(MongoStore store, TimeProvider clock, LegacyT
             changes["plt"] = lockTags;
         }
         if (changes.ElementCount == 0) throw new ApiError("RequestDataEmptyError", 110, "请求数据为空");
-        changes["m_e"] = clock.GetUtcNow().UtcDateTime;
         var updated = await Projects.FindOneAndUpdateAsync(new BsonDocument("_id", project["_id"]),
             new BsonDocument("$set", changes), new FindOneAndUpdateOptions<BsonDocument> { ReturnDocument = ReturnDocument.After }, ct);
+        return updated ?? throw new ApiError("ProjectNotExistError", 4001, "项目不存在");
+    }
+
+    public async Task<BsonDocument> RefreshProjectEditTimeAsync(BsonDocument actor, BsonDocument project, CancellationToken ct)
+    {
+        if (lifecycle is not null)
+            await lifecycle.EnsureWritableAsync(project["t"].AsObjectId, ct);
+        if (project.Integer("st", 0) != 0) throw new ApiError("ProjectFinishedError", 4002, "项目已完结，无法修改");
+        await RequireProjectAsync(actor, project, "project:CHANGE", ct);
+        var updated = await Projects.FindOneAndUpdateAsync(new BsonDocument("_id", project["_id"]),
+            new BsonDocument("$set", new BsonDocument("m_e", clock.GetUtcNow().UtcDateTime)),
+            new FindOneAndUpdateOptions<BsonDocument> { ReturnDocument = ReturnDocument.After }, ct);
         return updated ?? throw new ApiError("ProjectNotExistError", 4001, "项目不存在");
     }
 

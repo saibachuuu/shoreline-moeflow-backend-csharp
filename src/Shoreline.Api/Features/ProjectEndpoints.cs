@@ -42,6 +42,16 @@ public static class ProjectEndpoints
             view["member_summary"] = summary;
             return new { message = LegacySuccessMessages.Get(context, "修改成功"), project = view };
         });
+        project.MapPost("/refresh-edit-time", async (string projectId, HttpContext context, CurrentUser current, ProjectService projects, CancellationToken ct) =>
+        {
+            var actor = await current.RequireAsync(context, ct);
+            var document = await projects.GetProjectAsync(projectId, ct);
+            var updated = await projects.RefreshProjectEditTimeAsync(actor, document, ct);
+            var view = await projects.ViewAsync(updated, actor, Chinese(context), ct);
+            var summary = await projects.MemberSummariesAsync(updated, compact: false, ct);
+            view["member_summary"] = summary;
+            return new { message = LegacySuccessMessages.Get(context, "已刷新编辑时间"), project = view };
+        });
         project.MapGet("/targets", async (string projectId, HttpContext context, CurrentUser current, ProjectService projects,
             MongoStore store, IdentityPermissions permissions, CancellationToken ct) =>
         {

@@ -40,6 +40,7 @@ public static class LegacySuccessMessages
             "文件替换已应用" => "File replacement applied.",
             "没有需要应用的更改" => "No changes to apply.",
             "已清理暂存文件" => "Staged files cleared.",
+            "已刷新编辑时间" => "Edit time refreshed.",
             // msgstr is empty in the legacy catalogue, so gettext falls back
             // to the Chinese source string.
             _ => LegacyMessages.Translate(chineseText, false)
