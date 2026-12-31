@@ -6,6 +6,9 @@ namespace Shoreline.Api.Modules.StoragePool;
 
 public sealed class StoragePoolTransferService
 {
+    public const int MaxConcurrentTransfers = 4;
+    private static readonly SemaphoreSlim TransferSlots = new(MaxConcurrentTransfers, MaxConcurrentTransfers);
+
     private readonly MongoStore store;
     private readonly StoragePoolTransferEngine engine;
 
@@ -88,9 +91,18 @@ public sealed class StoragePoolTransferService
     {
         _ = Task.Run(async () =>
         {
+            await TransferSlots.WaitAsync(CancellationToken.None).ConfigureAwait(false);
             try { await engine.RunAsync(transferId, CancellationToken.None).ConfigureAwait(false); }
             catch { /* the transfer keeps a persisted checkpoint/error */ }
+            finally { TransferSlots.Release(); }
         });
+    }
+
+    public async Task RunWithSlotAsync(ObjectId transferId, CancellationToken ct)
+    {
+        await TransferSlots.WaitAsync(ct).ConfigureAwait(false);
+        try { await engine.RunAsync(transferId, ct).ConfigureAwait(false); }
+        finally { TransferSlots.Release(); }
     }
 
     public async Task RunSynchronouslyAsync(ObjectId transferId, CancellationToken ct) =>

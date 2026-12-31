@@ -61,17 +61,27 @@ public sealed class StoragePoolWorker : BackgroundService
         var store = scope.ServiceProvider.GetRequiredService<MongoStore>();
         if (StoragePoolBson.Bool(setting, "re", true))
         {
-            var engine = scope.ServiceProvider.GetRequiredService<StoragePoolTransferEngine>();
+            var transfers = scope.ServiceProvider.GetRequiredService<StoragePoolTransferService>();
             var rows = await store.Collection(StoragePoolConstants.TransferCollection).Find(new BsonDocument
             {
                 ["st"] = new BsonDocument("$in", new BsonArray
                     { StoragePoolConstants.Pending, StoragePoolConstants.Copying, StoragePoolConstants.Verified, StoragePoolConstants.Switched }),
             }).Sort(new BsonDocument { ["ct"] = 1 }).Limit(20).ToListAsync(ct).ConfigureAwait(false);
-            foreach (var row in rows)
-            {
-                if (row.TryGetValue("_id", out var id) && id.IsObjectId)
-                    await engine.RunAsync(id.AsObjectId, ct).ConfigureAwait(false);
-            }
+            var transferIds = rows
+                .Where(row => row.TryGetValue("_id", out var id) && id.IsObjectId)
+                .Select(row => row["_id"].AsObjectId)
+                .ToList();
+            await Parallel.ForEachAsync(
+                transferIds,
+                new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = StoragePoolTransferService.MaxConcurrentTransfers,
+                    CancellationToken = ct,
+                },
+                async (transferId, token) =>
+                {
+                    await transfers.RunWithSlotAsync(transferId, token).ConfigureAwait(false);
+                }).ConfigureAwait(false);
         }
 
         // The legacy beat entry runs at 03:00 in Celery's UTC schedule and

@@ -166,7 +166,8 @@ public static class StoragePoolEndpoints
         {
             await current.RequireAdminAsync(context, ct);
             var data = await OptionalBodyAsync(context.Request, ct);
-            var force = StoragePoolJson.Has(data, "force") && StoragePoolJson.RequiredBoolean(data, "force");
+            // Manual scan triggers regardless of scan_enabled unless explicitly opted out via force=false.
+            var force = !StoragePoolJson.Has(data, "force") || StoragePoolJson.RequiredBoolean(data, "force");
             return StoragePoolApiJson.ToObject(await scan.RunAsync(force, ct));
         });
     }

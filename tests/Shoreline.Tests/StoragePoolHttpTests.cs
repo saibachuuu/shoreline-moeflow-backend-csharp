@@ -837,9 +837,16 @@ public sealed class StoragePoolHttpTests(LocalServicesWithoutWorker services)
         Assert.Equal(HttpStatusCode.BadRequest, badForce.StatusCode);
         AssertFieldError(await BodyAsync(badForce), "force", "布尔值格式不正确");
 
-        // Without force and with scan_enabled=false the scan short-circuits and
+        // Manual scan without body defaults to force=true even when scan_enabled=false.
+        var manual = await admin.PostAsync(Base + "/scan", null, Ct);
+        Assert.Equal(HttpStatusCode.OK, manual.StatusCode);
+        var manualBody = await BodyAsync(manual);
+        Assert.True(manualBody.GetProperty("ok").GetBoolean());
+        Assert.Equal("没有启用的存储来源", manualBody.GetProperty("message").GetString());
+
+        // With explicit force=false and scan_enabled=false the scan short-circuits and
         // must not overwrite the previous scan record (legacy early return).
-        var idle = await admin.PostAsync(Base + "/scan", null, Ct);
+        var idle = await admin.PostAsJsonAsync(Base + "/scan", new { force = false }, Ct);
         Assert.Equal(HttpStatusCode.OK, idle.StatusCode);
         var idleBody = await BodyAsync(idle);
         Assert.True(idleBody.GetProperty("ok").GetBoolean());
