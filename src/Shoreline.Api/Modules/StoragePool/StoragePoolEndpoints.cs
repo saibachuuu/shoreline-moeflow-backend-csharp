@@ -146,6 +146,13 @@ public static class StoragePoolEndpoints
             return StoragePoolApiJson.ToObject(await projects.UsageAsync(ct));
         });
 
+        group.MapPost("/reconcile-usage", async (HttpContext context, CurrentUser current,
+            StoragePoolProjectService projects, CancellationToken ct) =>
+        {
+            await current.RequireAdminAsync(context, ct);
+            return StoragePoolApiJson.ToObject(await projects.ReconcileUsageAsync(ct));
+        });
+
         group.MapGet("/settings", async (HttpContext context, CurrentUser current,
             StoragePoolSettingsService settings, CancellationToken ct) =>
         {

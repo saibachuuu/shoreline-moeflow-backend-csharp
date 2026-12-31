@@ -722,6 +722,162 @@ public sealed class StoragePoolTransferEngine
         }
     }
 
+    public async Task<(int UpdatedProjects, int UpdatedFiles, int UpdatedOutputs)> ReconcileUsageFromTransfersAsync(
+        CancellationToken ct)
+    {
+        // Collect the latest completed transfer per project so we backfill real object sizes
+        // recorded during migration (including legacy migrations that ran before ApplyMetricsAsync).
+        var latestByProject = new Dictionary<ObjectId, (ObjectId TransferId, DateTime FinishTime)>();
+        using (var transferCursor = await Transfers.Find(new BsonDocument("st", StoragePoolConstants.Done))
+                   .Project(new BsonDocument { ["_id"] = 1, ["p"] = 1, ["ft"] = 1, ["ct"] = 1 })
+                   .ToCursorAsync(ct).ConfigureAwait(false))
+        {
+            while (await transferCursor.MoveNextAsync(ct).ConfigureAwait(false))
+            {
+                foreach (var row in transferCursor.Current)
+                {
+                    if (StoragePoolBson.ObjectId(row, "_id") is not { } tid ||
+                        StoragePoolBson.ObjectId(row, "p") is not { } pid) continue;
+                    var ts = StoragePoolBson.Date(row, "ft")
+                             ?? StoragePoolBson.Date(row, "ct")
+                             ?? DateTime.MinValue;
+                    if (!latestByProject.TryGetValue(pid, out var existing) || ts >= existing.FinishTime)
+                        latestByProject[pid] = (tid, ts);
+                }
+            }
+        }
+
+        int updatedFiles = 0, updatedOutputs = 0, updatedProjects = 0;
+        var transferIds = latestByProject.Values.Select(v => v.TransferId).ToList();
+        var projectByTransfer = latestByProject.ToDictionary(kv => kv.Value.TransferId, kv => kv.Key);
+
+        if (transferIds.Count > 0)
+        {
+            var projectIds = latestByProject.Keys.ToList();
+            var fileMapByProject = new Dictionary<ObjectId, (Dictionary<string, ObjectId> ByName, Dictionary<string, ObjectId> ByStem)>();
+            using (var fileCursor = await Files.Find(new BsonDocument
+                       {
+                           ["p"] = new BsonDocument("$in", new BsonArray(projectIds)),
+                           ["t"] = 2,
+                       })
+                       .Project(new BsonDocument { ["_id"] = 1, ["p"] = 1, ["sa"] = 1 })
+                       .ToCursorAsync(ct).ConfigureAwait(false))
+            {
+                while (await fileCursor.MoveNextAsync(ct).ConfigureAwait(false))
+                {
+                    foreach (var file in fileCursor.Current)
+                    {
+                        if (StoragePoolBson.ObjectId(file, "_id") is not { } fid ||
+                            StoragePoolBson.ObjectId(file, "p") is not { } pid) continue;
+                        var saveName = StoragePoolBson.String(file, "sa");
+                        if (saveName.Length == 0) continue;
+                        if (!fileMapByProject.TryGetValue(pid, out var maps))
+                        {
+                            maps = (new Dictionary<string, ObjectId>(StringComparer.Ordinal),
+                                new Dictionary<string, ObjectId>(StringComparer.Ordinal));
+                            fileMapByProject[pid] = maps;
+                        }
+                        maps.ByName[saveName] = fid;
+                        maps.ByStem[Path.GetFileNameWithoutExtension(saveName)] = fid;
+                    }
+                }
+            }
+
+            var fileWrites = new List<WriteModel<BsonDocument>>();
+            var outputWrites = new List<WriteModel<BsonDocument>>();
+
+            using (var objCursor = await Objects.Find(new BsonDocument
+                       {
+                           ["t"] = new BsonDocument("$in", new BsonArray(transferIds)),
+                           ["st"] = new BsonDocument("$in", new BsonArray
+                               { StoragePoolConstants.ObjectVerified, StoragePoolConstants.ObjectSourceDeleted }),
+                           ["sz"] = new BsonDocument("$gt", 0),
+                       })
+                       .Project(new BsonDocument { ["t"] = 1, ["sk"] = 1, ["sz"] = 1 })
+                       .ToCursorAsync(ct).ConfigureAwait(false))
+            {
+                while (await objCursor.MoveNextAsync(ct).ConfigureAwait(false))
+                {
+                    foreach (var row in objCursor.Current)
+                    {
+                        if (StoragePoolBson.ObjectId(row, "t") is not { } tid ||
+                            !projectByTransfer.TryGetValue(tid, out var pid)) continue;
+                        var key = StoragePoolBson.String(row, "sk");
+                        var size = StoragePoolBson.Long(row, "sz");
+                        if (size <= 0) continue;
+
+                        if (key.StartsWith(prefixes.OutputPrefix, StringComparison.Ordinal))
+                        {
+                            var rest = key[prefixes.OutputPrefix.Length..];
+                            var slash = rest.IndexOf('/');
+                            if (slash > 0 && ObjectId.TryParse(rest[..slash], out var outputId))
+                            {
+                                outputWrites.Add(new UpdateOneModel<BsonDocument>(
+                                    new BsonDocument("_id", outputId),
+                                    new BsonDocument("$set", new BsonDocument("sb", size))));
+                            }
+                            continue;
+                        }
+
+                        if (!fileMapByProject.TryGetValue(pid, out var maps)) continue;
+                        var name = key.StartsWith(prefixes.FilePrefix, StringComparison.Ordinal)
+                            ? key[prefixes.FilePrefix.Length..]
+                            : key;
+                        if (name.StartsWith(prefixes.ResampleName + "-", StringComparison.Ordinal))
+                        {
+                            var stem = name[(prefixes.ResampleName.Length + 1)..];
+                            if (stem.EndsWith(".webp", StringComparison.OrdinalIgnoreCase)) stem = stem[..^5];
+                            if (maps.ByStem.TryGetValue(stem, out var imageId))
+                            {
+                                fileWrites.Add(new UpdateOneModel<BsonDocument>(
+                                    new BsonDocument("_id", imageId),
+                                    new BsonDocument("$set", new BsonDocument("resample_bytes", size))));
+                            }
+                        }
+                        else if (maps.ByName.TryGetValue(name, out var imageId2))
+                        {
+                            fileWrites.Add(new UpdateOneModel<BsonDocument>(
+                                new BsonDocument("_id", imageId2),
+                                new BsonDocument("$set", new BsonDocument("fs", (size + 1023) / 1024))));
+                        }
+                    }
+
+                    if (fileWrites.Count >= 1000)
+                    {
+                        var res = await Files.BulkWriteAsync(fileWrites, new BulkWriteOptions { IsOrdered = false }, ct).ConfigureAwait(false);
+                        updatedFiles += (int)res.MatchedCount;
+                        fileWrites.Clear();
+                    }
+                    if (outputWrites.Count >= 500)
+                    {
+                        var res = await Outputs.BulkWriteAsync(outputWrites, new BulkWriteOptions { IsOrdered = false }, ct).ConfigureAwait(false);
+                        updatedOutputs += (int)res.MatchedCount;
+                        outputWrites.Clear();
+                    }
+                }
+            }
+
+            if (fileWrites.Count > 0)
+            {
+                var res = await Files.BulkWriteAsync(fileWrites, new BulkWriteOptions { IsOrdered = false }, ct).ConfigureAwait(false);
+                updatedFiles += (int)res.MatchedCount;
+            }
+            if (outputWrites.Count > 0)
+            {
+                var res = await Outputs.BulkWriteAsync(outputWrites, new BulkWriteOptions { IsOrdered = false }, ct).ConfigureAwait(false);
+                updatedOutputs += (int)res.MatchedCount;
+            }
+
+            foreach (var pid in projectIds)
+            {
+                await RebuildStatisticsAsync(pid, ct).ConfigureAwait(false);
+                updatedProjects++;
+            }
+        }
+
+        return (updatedProjects, updatedFiles, updatedOutputs);
+    }
+
     private async Task ApplyMetricsAsync(BsonDocument transfer, CancellationToken ct)
     {
         var transferId = transfer["_id"].AsObjectId;
