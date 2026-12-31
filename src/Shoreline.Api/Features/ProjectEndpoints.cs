@@ -226,6 +226,7 @@ public static class ProjectEndpoints
                 .ToListAsync(ct);
         var summaries = memberRows.GroupBy(row => row["project"].AsObjectId)
             .ToDictionary(group => group.Key, group => group.Select(UserProjectListService.MemberSummary).ToArray());
+        var coverUrls = await projects.ProjectCoverUrlsAsync(projectIds, ct);
         var list = new List<object>();
         foreach (var row in rows)
         {
@@ -233,6 +234,7 @@ public static class ProjectEndpoints
             var set = await projects.GetProjectSetAsync(row["ps"].ToString()!, ct);
             var card = UserProjectListService.Properties(projects.ListCardAsync(row, actor, chinese, snapshot, team, set));
             card["member_summary"] = summaries.GetValueOrDefault(row["_id"].AsObjectId) ?? Array.Empty<object>();
+            card["cover_url"] = coverUrls.GetValueOrDefault(row["_id"].AsObjectId);
             list.Add(card);
         }
         return (list, count);

@@ -638,7 +638,86 @@ public sealed class ProjectService(MongoStore store, TimeProvider clock, LegacyT
             ["storage_pool_locked"] = project.Flag("splk"),
             ["team"] = await teams.ViewAsync(team, actor, chinese, ct),
             ["project_set"] = ProjectSetView(set),
+            ["cover_url"] = (await ProjectCoverUrlsAsync([project["_id"].AsObjectId], ct))
+                .GetValueOrDefault(project["_id"].AsObjectId),
         };
+    }
+
+    public async Task<Dictionary<ObjectId, string?>> ProjectCoverUrlsAsync(
+        IReadOnlyList<ObjectId> projectIds,
+        CancellationToken ct)
+    {
+        var result = new Dictionary<ObjectId, string?>(projectIds.Count);
+        if (projectIds.Count == 0) return result;
+
+        var pipeline = new[]
+        {
+            new BsonDocument("$match", new BsonDocument
+            {
+                ["p"] = new BsonDocument("$in", new BsonArray(projectIds.Select(id => (BsonValue)id))),
+                ["ac"] = true,
+                ["t"] = FileService.TypeImage,
+                ["sa"] = new BsonDocument("$ne", ""),
+            }),
+            new BsonDocument("$sort", new BsonDocument
+            {
+                ["p"] = 1,
+                ["dn"] = 1,
+                ["mo"] = 1,
+                ["sn"] = 1,
+                ["_id"] = 1,
+            }),
+            new BsonDocument("$group", new BsonDocument
+            {
+                ["_id"] = "$p",
+                ["sa"] = new BsonDocument("$first", "$sa"),
+                ["th"] = new BsonDocument("$first", "$th"),
+            }),
+        };
+
+        var rows = await store.Collection("file")
+            .Aggregate<BsonDocument>(pipeline)
+            .ToListAsync(ct);
+        if (rows.Count == 0) return result;
+
+        await using var defaultLease = router is null ? null : await router.ForDefaultAsync(ct);
+        var defaultStorage = defaultLease?.Backend ?? storage;
+        if (defaultStorage is null) return result;
+
+        var objectStorage = defaultStorage is not LocalStorageBackend;
+        var entries = await Task.WhenAll(rows.Select(async row =>
+        {
+            var projectId = row["_id"].AsObjectId;
+            var saveName = row.Text("sa");
+            if (string.IsNullOrEmpty(saveName)) return (projectId, (string?)null);
+
+            var thumbStatus = row.Integer("th", 0);
+            var dot = saveName.LastIndexOf('.');
+            var stem = dot >= 0 ? saveName[..dot] : saveName;
+            var coverKey = FileService.FilePrefix + "cover-" + stem + ".webp";
+
+            string url;
+            if (objectStorage && thumbStatus is 0 or 3)
+            {
+                url = await defaultStorage.SignGetAsync(coverKey, ObjectStorage.DefaultSignedUrlValidity);
+            }
+            else if (!objectStorage && await defaultStorage.HeadAsync(coverKey, ct) is not null)
+            {
+                url = await defaultStorage.SignGetAsync(coverKey, ObjectStorage.DefaultSignedUrlValidity);
+            }
+            else
+            {
+                url = await defaultStorage.SignGetAsync(FileService.FilePrefix + saveName, ObjectStorage.DefaultSignedUrlValidity);
+            }
+
+            return (projectId, (string?)url);
+        }));
+
+        foreach (var (projectId, url) in entries)
+        {
+            result[projectId] = url;
+        }
+        return result;
     }
 
     public object ListCardAsync(BsonDocument project, BsonDocument? actor, bool chinese, PermissionSnapshot snapshot,

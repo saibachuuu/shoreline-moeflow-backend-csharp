@@ -101,6 +101,7 @@ public sealed class UserProjectListService(MongoStore store, IdentityPermissions
             .ToListAsync(ct);
         var summaries = memberRows.GroupBy(row => row["project"].AsObjectId)
             .ToDictionary(group => group.Key, group => group.Select(MemberSummary).ToArray());
+        var coverUrls = await projects.ProjectCoverUrlsAsync(ids, ct);
 
         var snapshots = await permissions.ProjectSnapshotsAsync(actor, rows, ct);
         var items = new List<object>(rows.Length);
@@ -114,6 +115,7 @@ public sealed class UserProjectListService(MongoStore store, IdentityPermissions
             var snapshot = snapshots.GetValueOrDefault(id) ?? throw new InvalidOperationException("Project snapshot missing");
             var card = Properties(projects.ListCardAsync(project, actor, false, snapshot, team, set));
             card["member_summary"] = summaries.GetValueOrDefault(id) ?? [];
+            card["cover_url"] = coverUrls.GetValueOrDefault(id);
             items.Add(card);
         }
         return new UserProjectListPage(items, total);
