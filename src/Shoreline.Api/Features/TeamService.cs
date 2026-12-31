@@ -177,6 +177,70 @@ public sealed class TeamService(MongoStore store, TeamMemberService members, Ide
                 throw new ApiError("NoPermissionError", 103, "只有团队创建者可以设置项目名称黑名单");
             changes[NameBlocklist.Field] = NameBlocklist.Parse(blocklist);
         }
+        var hasDefaultSource = data.TryGetProperty("default_source_language", out var defaultSourceEl);
+        var hasDefaultTargets = data.TryGetProperty("default_target_languages", out var defaultTargetsEl);
+        if (hasDefaultSource || hasDefaultTargets)
+        {
+            var effectiveSource = team.Text("dsl");
+            if (hasDefaultSource)
+            {
+                if (defaultSourceEl.ValueKind == JsonValueKind.Null)
+                {
+                    effectiveSource = "";
+                    changes["dsl"] = BsonNull.Value;
+                }
+                else
+                {
+                    var code = data.RequiredText("default_source_language", 32).Trim();
+                    if (code.Length == 0)
+                    {
+                        effectiveSource = "";
+                        changes["dsl"] = BsonNull.Value;
+                    }
+                    else
+                    {
+                        if (!await store.Collection("language").Find(new BsonDocument("co", code)).AnyAsync(ct))
+                            throw ApiError.Field("default_source_language", "语言不存在");
+                        effectiveSource = code;
+                        changes["dsl"] = code;
+                    }
+                }
+            }
+
+            var effectiveTargets = team.GetValue("dtl", BsonNull.Value) is BsonArray existingDtl
+                ? existingDtl.Where(v => v.IsString && v.AsString.Length > 0).Select(v => v.AsString).ToList()
+                : new List<string>();
+            if (hasDefaultTargets)
+            {
+                effectiveTargets = new List<string>();
+                if (defaultTargetsEl.ValueKind == JsonValueKind.Null)
+                {
+                    changes["dtl"] = new BsonArray();
+                }
+                else if (defaultTargetsEl.ValueKind == JsonValueKind.Array)
+                {
+                    var seen = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var item in defaultTargetsEl.EnumerateArray())
+                    {
+                        if (item.ValueKind != JsonValueKind.String)
+                            throw ApiError.Field("default_target_languages", "Invalid value");
+                        var code = (item.GetString() ?? "").Trim();
+                        if (code.Length == 0 || !seen.Add(code)) continue;
+                        if (!await store.Collection("language").Find(new BsonDocument("co", code)).AnyAsync(ct))
+                            throw ApiError.Field("default_target_languages", "语言不存在");
+                        effectiveTargets.Add(code);
+                    }
+                    changes["dtl"] = new BsonArray(effectiveTargets.Select(c => new BsonString(c)));
+                }
+                else
+                {
+                    throw ApiError.Field("default_target_languages", "Invalid value");
+                }
+            }
+
+            if (effectiveSource.Length > 0 && effectiveTargets.Contains(effectiveSource, StringComparer.Ordinal))
+                throw new ApiError("TargetAndSourceLanguageSameError", 6002, "目标语言不能与源语言相同");
+        }
         if (data.TryGetProperty("archive_api_keys", out var keys)) changes["aak"] = ArchiveKeyList.Apply(team.GetValue("aak", new BsonArray()).AsBsonArray, keys, secrets);        if (data.TryGetProperty("archive_api_url", out var url))
         {
             var value = url.ValueKind == JsonValueKind.Null ? "" : data.RequiredText("archive_api_url", 512).Trim();
@@ -221,6 +285,11 @@ public sealed class TeamService(MongoStore store, TeamMemberService members, Ide
         view["ocr_quota_month"] = team.Integer("om"); view["ocr_quota_used"] = team.Integer("ou");
         view["archive_api_keys"] = ArchiveKeyList.View(team.GetValue("aak", new BsonArray()).AsBsonArray, secrets); view["archive_api_url"] = team.Text("aau");
         view["project_name_blocklist"] = team.GetValue(NameBlocklist.Field, new BsonArray()).AsBsonArray.Select(entry => entry.IsString ? entry.AsString : string.Empty).ToArray();
+        var defaultSource = team.Text("dsl");
+        view["default_source_language"] = defaultSource.Length > 0 ? defaultSource : null;
+        view["default_target_languages"] = team.GetValue("dtl", BsonNull.Value) is BsonArray dtlArray
+            ? dtlArray.Where(v => v.IsString && v.AsString.Length > 0).Select(v => v.AsString).ToArray()
+            : Array.Empty<string>();
         return view;
     }
 

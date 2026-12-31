@@ -186,9 +186,18 @@ public sealed class ProjectService(MongoStore store, TimeProvider clock, LegacyT
             if (defaultSet is null) throw new ApiError("ProjectSetNotExistError", 4022, "项目集不存在");
             setId = defaultSet["_id"].AsObjectId;
         }
-        var sourceLanguage = await LanguageByCodeAsync(data.OptionalText("source_language", 32, "ja"), ct)
+        var teamDefaultSource = team.Text("dsl");
+        var defaultSourceCode = teamDefaultSource.Length > 0 ? teamDefaultSource : "ja";
+        var sourceLanguage = await LanguageByCodeAsync(data.OptionalText("source_language", 32, defaultSourceCode), ct)
             ?? throw ApiError.Field("source_language", "语言不存在");
         var targetCodes = TargetLanguageCodes(data);
+        if (targetCodes.Length == 0 && team.GetValue("dtl", BsonNull.Value) is BsonArray teamDefaultTargets && teamDefaultTargets.Count > 0)
+        {
+            targetCodes = teamDefaultTargets
+                .Where(v => v.IsString && v.AsString.Length > 0)
+                .Select(v => v.AsString)
+                .ToArray();
+        }
         var targetLanguages = new List<BsonDocument>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var code in targetCodes)

@@ -147,13 +147,19 @@ public sealed class TeamTests(LocalServices services)
             proofread_marker_enabled = "false",
             proofread_marker_opacity = 100.9,
             allow_apply_type = 2,
-            application_check_type = 1
+            application_check_type = 1,
+            default_source_language = "en",
+            default_target_languages = new[] { "zh-CN", "ja" }
         }));
         var view = updated.GetProperty("team");
         Assert.Equal(-2, view.GetProperty("staff_list_page").GetInt32());
         Assert.False(view.GetProperty("proofread_marker_enabled").GetBoolean());
         Assert.Equal(100, view.GetProperty("proofread_marker_opacity").GetInt32());
         Assert.False(view.GetProperty("is_need_check_application").GetBoolean());
+        Assert.Equal("en", view.GetProperty("default_source_language").GetString());
+        Assert.Equal(new[] { "zh-CN", "ja" }, view.GetProperty("default_target_languages").EnumerateArray().Select(x => x.GetString()).ToArray());
+        await ErrorAsync(await client.PutAsJsonAsync(path, new { default_source_language = "en", default_target_languages = new[] { "en" } }), 6002);
+        await ErrorAsync(await client.PutAsJsonAsync(path, new { default_source_language = "no-such-lang" }), 2);
         await ErrorAsync(await client.PutAsJsonAsync(path, new { name = name.ToUpperInvariant() }), 2);
         var legacyName = "legacy_" + ObjectId.GenerateNewId();
         await services.Store.Collection("team").UpdateOneAsync(new BsonDocument("_id", id), new BsonDocument("$set", new BsonDocument("n", legacyName)));
