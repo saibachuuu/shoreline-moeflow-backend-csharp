@@ -156,6 +156,11 @@ indexes which documents are authoritative.
 
 ## Changelog
 
+### v1.2.9-rc1
+
+- **Team Default Project Languages**: Added optional `default_source_language` (`dsl`) and `default_target_languages` (`dtl`) fields on `team` documents, validated in `PUT /v1/teams/{id}` (existence and source/target conflict checks), returned in team views, and used as fallback defaults when creating projects.
+- **Storage Pool Live Usage & Reconciliation**: Upgraded `GET /v1/admin/storage-pool/usage` to aggregate live `file` (`ac: true`) and `output` sizes per project with itemized `origin_bytes` / `cover_bytes` / `resample_bytes` / `output_bytes`, `unaccounted_projects`, and per-source `transferred_bytes` cross-check; added `POST /v1/admin/storage-pool/reconcile-usage` to backfill missing `output.sb`, `file.resample_bytes`, and `file.fs` from completed `storage_transfer_object` records and rebuild project statistics.
+
 ### v1.2.8
 
 - **Batch File Rename API**: Added `GET /v1/projects/{projectId}/files/batch-rename` and `POST /v1/projects/{projectId}/files/batch-rename` with `project:RENAME_FILE` authorization, optimistic snapshot `version` check, file-type suffix validation, case-insensitive final-state duplicate detection (supporting filename swaps and shifts), and nested folder prefix updates.
